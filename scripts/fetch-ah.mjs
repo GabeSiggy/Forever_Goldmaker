@@ -91,6 +91,45 @@ async function readPrevious(name) {
   return null;
 }
 
+/**
+ * Import every profession's recipes from the Forever static API (crafted item + reagents).
+ * Runs at most once a day; otherwise reuses the copy on the live site. The API doesn't give the
+ * skill a recipe needs, so imported recipes carry no skill level.
+ */
+const PROF_KEYS = { 171: "alchemy", 164: "blacksmithing", 333: "enchanting", 202: "engineering", 165: "leatherworking",
+  197: "tailoring", 185: "cooking", 129: "firstaid" };
+async function importRecipes(now) {
+  const prev = await readPrevious("recipes-api.json");
+  if (prev && !process.env.FORCE_RECIPES && now - new Date(prev.updated) < 86400000) return prev;
+  const out = { updated: now.toISOString(), recipes: [] };
+  try {
+    const idx = await api("/data/wow/profession/index", STATIC);
+    for (const p of idx?.professions || []) {
+      const key = PROF_KEYS[p.id];
+      if (!key) continue;
+      const prof = await api(`/data/wow/profession/${p.id}`, STATIC);
+      for (const t of prof?.skill_tiers || []) {
+        const tier = await api(`/data/wow/profession/${p.id}/skill-tier/${t.id}`, STATIC);
+        for (const cat of tier?.categories || []) {
+          for (const rc of cat.recipes || []) {
+            const r = await api(`/data/wow/recipe/${rc.id}`, STATIC);
+            const item = r && (r.crafted_item || r.alliance_crafted_item || r.horde_crafted_item);
+            if (!item?.id || !r.reagents?.length) continue;
+            const qty = r.crafted_quantity?.value ?? r.crafted_quantity?.minimum ?? 1;
+            out.recipes.push({ p: key, id: r.id, n: r.name, c: cat.name || null, i: item.id, q: qty,
+              r: r.reagents.map(x => [x.reagent.id, x.quantity]) });
+          }
+        }
+      }
+    }
+    console.log(`recipes imported: ${out.recipes.length}`);
+    return out.recipes.length ? out : (prev || out);
+  } catch (e) {
+    console.log(`recipe import failed (${e.message}); keeping previous copy`);
+    return prev || out;
+  }
+}
+
 async function main() {
   token = await getToken();
   const now = process.env.NOW ? new Date(process.env.NOW) : new Date(); // NOW: tests only
@@ -115,6 +154,10 @@ async function main() {
   const houseMeta = [];
   const seenCounts = new Map();
   const gearIds = new Set(); // non-commodity listings are gear: look these up first (disenchanting needs them)
+  const recipes = await importRecipes(now);
+  await fs.mkdir(OUT_DIR, { recursive: true });
+  await fs.writeFile(path.join(OUT_DIR, "recipes-api.json"), JSON.stringify(recipes));
+  const craftedIds = new Set(recipes.recipes.map(r => String(r.i)));
 
   // Group = the Nth house of each faction (by id). Live data lists ids in runs of the same faction
   // (110-112 Alliance, 113-115 Horde, 116-118 Blackwater, ...), so ids alone can't be chunked in threes.
@@ -155,8 +198,10 @@ async function main() {
 
   // 3. Look up item details (name, quality, item level, type) for items we haven't seen before.
   //    Gear first, then the most-listed items. The Forever item API doesn't cover every item yet.
+  // Crafted items first (craft-to-disenchant needs their quality even when none are listed), then gear.
+  for (const id of craftedIds) if (!seenCounts.has(id)) seenCounts.set(id, 0);
   const unknown = [...seenCounts.entries()].filter(([id]) => !(id in info))
-    .sort((a, b) => (gearIds.has(b[0]) - gearIds.has(a[0])) || (b[1] - a[1]));
+    .sort((a, b) => (craftedIds.has(b[0]) - craftedIds.has(a[0])) || (gearIds.has(b[0]) - gearIds.has(a[0])) || (b[1] - a[1]));
   let looked = 0;
   for (const [id] of unknown.slice(0, MAX_ITEM_LOOKUPS)) {
     try {

@@ -6,7 +6,7 @@
   const NODE_STORE = "forever-goldmaker:noDE";
   const loadNoDE = () => { try { return JSON.parse(localStorage.getItem(NODE_STORE)) || []; } catch { return []; } };
 
-  let base = "data/", houses = [], names = {}, itemInfo = {}, priceCache = {}, lastResult = null;
+  let base = "data/", houses = [], names = {}, itemInfo = {}, apiRecipes = null, priceCache = {}, lastResult = null;
 
   // ---------- data loading ----------
   async function getJSON(url) {
@@ -22,6 +22,7 @@
     houses = idx.houses.filter(h => h.listings > 0);
     try { names = await getJSON(base + "item-names.json"); } catch { names = {}; }
     try { itemInfo = await getJSON(base + "item-info.json"); } catch { itemInfo = {}; }
+    try { apiRecipes = await getJSON(base + "recipes-api.json"); } catch { apiRecipes = null; }
     renderHouseOptions();
     setFreshness(idx.updated);
     const hc = document.getElementById("houseCount"); if (hc) hc.textContent = houses.length;
@@ -105,6 +106,7 @@
     return {
       house: +$("house").value,
       faction: $("faction").value,
+      altDE: $("altDE").checked,
       charLevel: clamp(+$("charLevel").value || 60, 1, 60),
       gold: Math.max(0, +$("budget").value || 0),
       professions
@@ -115,6 +117,7 @@
     if (s.house && houses.some(h => h.id === s.house)) $("house").value = s.house;
     renderRealmType();
     $("faction").value = s.faction || "";
+    $("altDE").checked = !!s.altDE;
     $("charLevel").value = s.charLevel ?? 60;
     $("budget").value = s.gold ?? 100;
     renderProfInputs(s);
@@ -127,12 +130,12 @@
     (q.get("p") || "").split(",").filter(Boolean).forEach(pair => {
       const [k, v] = pair.split(":"); if (D.professions[k]) professions[k] = +v || 1;
     });
-    return { house: +q.get("h") || null, faction: q.get("f") || "", charLevel: +q.get("lvl") || 60, gold: +q.get("g") || 0, professions };
+    return { house: +q.get("h") || null, faction: q.get("f") || "", altDE: q.get("de") === "1", charLevel: +q.get("lvl") || 60, gold: +q.get("g") || 0, professions };
   }
 
   function shareLink(s) {
     const p = Object.entries(s.professions).map(([k, v]) => `${k}:${v}`).join(",");
-    return `${location.origin}${location.pathname}#h=${s.house}&f=${s.faction}&lvl=${s.charLevel}&g=${s.gold}&p=${p}`;
+    return `${location.origin}${location.pathname}#h=${s.house}&f=${s.faction}&de=${s.altDE ? 1 : 0}&lvl=${s.charLevel}&g=${s.gold}&p=${p}`;
   }
 
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -145,7 +148,7 @@
     const house = houses.find(h => h.id === s.house);
     const faction = s.faction || (house && house.faction !== "Blackwater" ? house.faction : null);
     const res = E.recommend(D, {
-      professions: s.professions, charLevel: s.charLevel, faction, budget: s.gold * 10000, prices: p, names, itemInfo, noDE: loadNoDE()
+      professions: s.professions, charLevel: s.charLevel, faction, budget: s.gold * 10000, prices: p, names, itemInfo, noDE: loadNoDE(), apiRecipes, canDisenchant: s.altDE || s.professions.enchanting != null
     });
     lastResult = res;
     $("plan").innerHTML = res.plan.map(x => `<li>${esc(x)}</li>`).join("");
@@ -246,8 +249,8 @@
     const el = $("tab-de");
     const ench = s.professions.enchanting;
     const deParts = parts => parts.map(p => `${+p.avg.toFixed(3)}× ${esc(p.name)} @ ${p.unit == null ? "no data" : fmt(p.unit)}`).join(" · ");
-    let html = ench == null
-      ? `<p class="muted small">You don't have Enchanting ticked. These still show so you can buy for an enchanter friend.</p>` : "";
+    const canDE = ench != null || s.altDE;
+    let html = canDE ? "" : `<p class="muted small">Tick Enchanting, or "I have an alt or friend who can disenchant", to count disenchanting as a way to sell your crafts. The list below still shows gear to buy for an enchanter.</p>`;
     if (list.length) {
       html += `<h3 class="subhead" style="margin-top:0">Buy &amp; disenchant</h3>` + table(
         `<th>Item</th><th class="num">Buy at</th><th class="num">Expected mats</th><th class="num">Profit each</th>`,
@@ -260,15 +263,27 @@
           <td class="num">${fmt(d.buyAt)}</td><td class="num">${fmt(d.deValue)}</td>
           <td class="num good">${fmt(d.profit)}<span class="meta">${Math.round(d.margin * 100)}%</span></td></tr>`).join(""));
     } else html += `<p class="empty">No gear on this auction house is cheaper than its disenchant value right now. Item details fill in over the first few hourly updates.</p>`;
-    const craftDE = crafts.filter(c => c.outlet === "disenchant" || c.deHint);
+    const craftDE = crafts.filter(c => c.outlet === "disenchant" || c.deHint)
+      .sort((x, y) => (y.deRevenue - y.cost) - (x.deRevenue - x.cost));
     if (craftDE.length) {
-      html += `<h3 class="subhead">Craft &amp; disenchant</h3>` + table(`<th>Make</th><th class="num">Mats cost</th><th class="num">Disenchant value</th><th class="num">Profit</th>`,
-        craftDE.map(c => `<tr><td><span class="name">${esc(c.name)}</span><span class="meta">${esc(D.professions[c.prof].name)} ${c.skill}${c.sellRevenue != null ? ` · sells for ${fmt(c.sellRevenue)}` : ""}</span>${c.deHint ? `<span class="tag warn">${esc(c.deHint)}</span>` : ""}</td>
-          <td class="num">${fmt(c.cost)}</td><td class="num">${fmt(c.deRevenue)}</td><td class="num good">${fmt(c.deRevenue - c.cost)}</td></tr>`).join(""));
-    }
+      html += `<h3 class="subhead">Craft &amp; disenchant</h3>
+        <p class="muted small">Make it with your crafting profession, mail it to your enchanter, disenchant it and sell the mats. Ranked by profit per craft.</p>` +
+        table(`<th>Make</th><th class="num">Mats cost</th><th class="num">Disenchant value</th><th class="num">Profit each</th><th class="num">Batch</th>`,
+        craftDE.map(c => {
+          const profit = c.deRevenue - c.cost;
+          const batch = c.cost > 0 ? Math.min(40, Math.floor(s.gold * 10000 / c.cost)) : 40;
+          return `<tr><td><span class="name">${esc(c.name)}</span>
+            <span class="meta">${esc(D.professions[c.prof].name)}${c.skill != null ? ` ${c.skill}` : ""} · ${c.reagents.map(r => `${r.qty}× ${esc(r.name)}${r.source === "vendor" ? " (vendor)" : ""}`).join(", ")}</span>
+            ${c.de ? `<span class="meta">${QUALITY_NAME[c.de.quality] || ""} · item level ${c.de.ilvl} · ${deParts(c.de.parts)}</span>` : ""}
+            ${c.sellRevenue != null ? `<span class="tag">Sells for ${fmt(c.sellRevenue)} on the AH</span>` : `<span class="tag">Not listed on the AH</span>`}${c.deHint ? `<span class="tag warn">${esc(c.deHint)}</span>` : ""}${warnTags(c.warnings)}</td>
+            <td class="num">${fmt(c.cost)}</td><td class="num">${fmt(c.deRevenue)}</td>
+            <td class="num good">${fmt(profit)}<span class="meta">${c.cost ? Math.round(profit / c.cost * 100) + "%" : ""}</span></td>
+            <td class="num">${batch || `<span class="bad">need ${fmt(c.cost)}</span>`}</td></tr>`;
+        }).join(""));
+    } else if (canDE) html += `<p class="empty">None of your crafts are worth more disenchanted than their mats cost right now.</p>`;
     const hidden = loadNoDE();
     if (hidden.length) html += `<p class="muted small">${hidden.length} item(s) marked as not disenchantable in this browser. <a href="#" id="resetNoDE">Show them again</a></p>`;
-    html += `<p class="muted small">Any Enchanting skill can disenchant anything in Forever. Expected value uses the classic disenchant odds (greens: mostly dust for armor, mostly essence for weapons, 5% shard; blues: a shard; purples: Nexus Crystals), with each mat at its best outlet after the AH cut. Gear prices are the cheapest listing of that item, so random-suffix versions ("of the Monkey") are grouped together. Odds are from the original game and not yet confirmed for Forever.</p>`;
+    html += `<p class="muted small">Recipes imported from Blizzard don't say what skill they need, so check you know a pattern before buying mats. Any Enchanting skill can disenchant anything in Forever. Expected value uses the classic disenchant odds (greens: mostly dust for armor, mostly essence for weapons, 5% shard; blues: a shard; purples: Nexus Crystals), with each mat at its best outlet after the AH cut. Gear prices are the cheapest listing of that item, so random-suffix versions ("of the Monkey") are grouped together. Odds are from the original game and not yet confirmed for Forever.</p>`;
     el.innerHTML = html;
     el.querySelectorAll("[data-node]").forEach(a => a.addEventListener("click", e => {
       e.preventDefault();

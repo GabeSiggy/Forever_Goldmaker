@@ -194,3 +194,7 @@ td.num .meta { font-family: var(--font-text); font-size: var(--t-label); }
 }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+
+/* the enchanter-alt switch sits under the professions list */
+.prof.toggle { grid-template-columns: 20px minmax(0, 1fr); border-bottom: 0; margin-top: var(--s-2); color: var(--c-text); font-size: var(--t-small); font-weight: 500; }
+.tab .subhead + p.muted.small { margin: 0 0 var(--s-4); }

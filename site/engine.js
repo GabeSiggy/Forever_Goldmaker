@@ -111,11 +111,23 @@
     });
   }
 
+  // Hand-written recipes (with skill levels) plus every recipe imported from Blizzard's API.
+  // Where both make the same item in the same profession, the hand-written one wins.
+  function allRecipes(data, input) {
+    const api = (input.apiRecipes && input.apiRecipes.recipes) || [];
+    if (!api.length) return data.recipes;
+    const have = new Set(data.recipes.map(r => r.prof + ":" + r.makes[0]));
+    const extra = api.filter(r => !have.has(r.p + ":" + r.i)).map(r => ({
+      prof: r.p, skill: null, makes: [r.i, r.q || 1], reagents: r.r, api: true, recipeName: r.n, category: r.c
+    }));
+    return data.recipes.concat(extra);
+  }
+
   function craftSuggestions(data, input, m) {
     const out = [];
-    for (const r of data.recipes) {
+    for (const r of allRecipes(data, input)) {
       const lvl = input.professions[r.prof];
-      if (lvl == null || lvl < r.skill) continue;
+      if (lvl == null || (r.skill != null && lvl < r.skill)) continue;
       const [productId, makesQty] = r.makes;
       const unitSell = m.sellPrice(productId);
       let cost = 0, missing = [];
@@ -127,7 +139,7 @@
       if (missing.length) continue; // can't price the mats right now
       const de = m.deValue(productId, input.faction);
       const enchSkill = input.professions.enchanting;
-      const canDE = de && enchSkill != null && enchSkill >= de.skill;
+      const canDE = de && (input.canDisenchant || (enchSkill != null && enchSkill >= de.skill));
       const sellRevenue = unitSell != null ? unitSell * makesQty * (1 - AH_CUT) : null;
       const deRevenue = de ? de.value * makesQty : null;
       let outlet = "sell", revenue = sellRevenue;
@@ -155,6 +167,7 @@
         reagents, gatherable, outlet, de, sellRevenue, deRevenue,
         deHint: de && !canDE && deRevenue > (sellRevenue || 0) && deRevenue > cost
           ? `Worth ${fmt(deRevenue)} disenchanted (needs an enchanter)` : null,
+        fromApi: !!r.api, recipeName: r.recipeName || null,
         warnings: [r.cooldown, r.requires, r.note, r.verify ? "Recipe not yet verified for Forever" : null].filter(Boolean)
       });
     }
@@ -241,7 +254,7 @@
         type: "disenchant", itemId: Number(id), name: m.nameOf(id), buyAt: buy, listed: p[2],
         deValue: de.value, profit, margin: buy ? profit / buy : 1, skill: de.skill, ilvl: de.ilvl,
         quality: de.quality, parts: de.parts,
-        canDE: ench != null && ench >= de.skill, affordable: buy <= input.budget
+        canDE: !!input.canDisenchant || (ench != null && ench >= de.skill), affordable: buy <= input.budget
       });
     }
     out.sort((a, b) => (b.canDE - a.canDE) || (b.affordable - a.affordable) || (b.profit - a.profit));
@@ -281,7 +294,10 @@
 
   /** Top-level: everything the UI shows, plus a one-paragraph plan. */
   function recommend(data, input) {
-    const m = makeMarket(data, input.prices, input.names, input.itemInfo, input.noDE);
+    // Imported recipes name their products, which fills gaps in the item-name cache.
+    const names = { ...(input.names || {}) };
+    for (const r of (input.apiRecipes && input.apiRecipes.recipes) || []) if (!names[r.i]) names[r.i] = r.n;
+    const m = makeMarket(data, input.prices, names, input.itemInfo, input.noDE);
     const crafts = craftSuggestions(data, input, m);
     const gather = gatherSuggestions(data, input, m);
     const farms = farmSuggestions(data, input, m);

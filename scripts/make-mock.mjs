@@ -82,6 +82,18 @@ for (const [i, hid] of houses.entries()) {
 }
 for (let i = 0; i < 20; i += 2) await w(`data_wow_item_${20000 + i}`, { id: 20000 + i, name: `Mock Trade Good ${i}` });
 const QN = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC"];
+// Profession API: a few green Leatherworking crafts (ids 40001+) for craft-to-disenchant tests.
+const LW = [[9001, 40001, "Mock Leather Gloves", 22, [[2318, 4], [2320, 2]]], [9002, 40002, "Mock Leather Boots", 33, [[2319, 6], [2321, 1]]],
+  [9003, 40003, "Mock Leather Helm", 47, [[4304, 8], [8343, 1]]], [9004, 40004, "Mock Leather Vest", 18, [[2318, 30]]]];
+await w("data_wow_profession_index", { professions: [{ id: 165, name: "Leatherworking" }, { id: 393, name: "Skinning" }] });
+await w("data_wow_profession_165", { id: 165, name: "Leatherworking", skill_tiers: [{ id: 2945, name: "Leatherworking" }] });
+await w("data_wow_profession_165_skill-tier_2945", { id: 2945, minimum_skill_level: 1, maximum_skill_level: 300,
+  categories: [{ name: "Armor", recipes: LW.map(([rid, , n]) => ({ id: rid, name: n })) }] });
+for (const [rid, iid, n, ilvl, reag] of LW) {
+  await w(`data_wow_recipe_${rid}`, { id: rid, name: n, crafted_item: { id: iid, name: n }, crafted_quantity: { value: 1 },
+    reagents: reag.map(([id, q]) => ({ reagent: { id, name: String(id) }, quantity: q })) });
+  await w(`data_wow_item_${iid}`, { id: iid, name: n, quality: { type: "UNCOMMON" }, level: ilvl, item_class: { id: 4 }, is_equippable: true });
+}
 for (const [gid, q, ilvl, cls] of GEAR)
   await w(`data_wow_item_${gid}`, { id: gid, name: `Mock ${q === 3 ? "Blue" : "Green"} ${cls === 2 ? "Sword" : "Bracers"} ${ilvl}`,
     quality: { type: QN[q] }, level: ilvl, item_class: { id: cls }, is_equippable: true });

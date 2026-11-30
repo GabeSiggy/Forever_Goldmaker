@@ -66,5 +66,14 @@ assert(mw.deValue(30001).skill === 1);
 const flagged = E.recommend(D, { professions: { enchanting: 1 }, charLevel: 60, budget: 1e7, prices: wandPrices, names: {}, itemInfo: wandInfo, noDE: [30001] });
 assert(!flagged.disenchant.some(d => d.itemId === 30001 || d.itemId === 11288));
 console.log("noDE OK; enchanting 1 can DE ilvl 58:", E.recommend(D, { professions: { enchanting: 1 }, charLevel: 60, budget: 1e7, prices: wandPrices, names: {}, itemInfo: wandInfo }).disenchant.some(d => d.itemId === 30001 && d.canDE));
+// Imported recipes + enchanter alt: green Leatherworking crafts get valued by disenchanting
+const apiRecipes = JSON.parse(fs.readFileSync("site/demo/recipes-api.json"));
+assert(apiRecipes.recipes.length === 4, "recipes imported");
+const lw = E.recommend(D, { professions: { leatherworking: 300 }, charLevel: 60, budget: 1e7, prices, names, itemInfo, apiRecipes, canDisenchant: true });
+const lwDE = lw.crafts.filter(c => c.outlet === "disenchant");
+console.log("LW craft->DE:", lwDE.map(c => `${c.name} cost ${E.fmt(c.cost)} -> ${E.fmt(c.deRevenue)}`));
+assert(lw.crafts.some(c => c.fromApi && c.de));
+const noAlt = E.recommend(D, { professions: { leatherworking: 300 }, charLevel: 60, budget: 1e7, prices, names, itemInfo, apiRecipes });
+assert(!noAlt.crafts.some(c => c.outlet === "disenchant"));
 console.log("fmt:", E.fmt(1234567), E.fmt(950), E.fmt(-20050));
 console.log("ALL OK");
