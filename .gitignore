@@ -1,5 +1,6 @@
-node_modules/
-test/mock/
-site/data/
-.taste-skill/chrome-*
+.cache/
 .taste-skill/*.txt
+.taste-skill/chrome-*
+node_modules/
+site/data/
+test/mock/

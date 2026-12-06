@@ -15,12 +15,16 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { aggregateListings, normalizeAuctions, updateHistory, summarizeHistory, factionFromName } from "./lib/aggregate.mjs";
+import zlib from "node:zlib";
+import { aggregateListings, normalizeAuctions, updateHistory, summarizeHistory, factionFromName,
+         snapshotOf, detectSales, updateSalesHistory, summarizeSales } from "./lib/aggregate.mjs";
 
 const REGION = (process.env.REGION || "us").toLowerCase();
 const OUT_DIR = process.env.OUT_DIR || "site/data";
 const SITE_URL = (process.env.SITE_URL || "").replace(/\/$/, "");
 const MOCK_DIR = process.env.MOCK_DIR;
+// Last scan's full listing snapshots (kept in the GitHub Actions cache, not on the site) for sales detection.
+const SNAP_DIR = process.env.SNAP_DIR || ".cache/snapshots";
 const MAX_ITEM_LOOKUPS = Number(process.env.MAX_ITEM_LOOKUPS || process.env.MAX_NAME_LOOKUPS || 800);
 const QUALITY = { POOR: 0, COMMON: 1, UNCOMMON: 2, RARE: 3, EPIC: 4, LEGENDARY: 5 };
 const API = `https://${REGION}.api.blizzard.com`;
@@ -168,9 +172,10 @@ async function main() {
     factionRank.set(factionFromName(h.name), group);
     const house = await api(`/data/wow/ruleset/${rulesetId}/auctions/${h.id}`, DYNAMIC);
     let raw = [];
+    const gearAuctionIds = new Set();
     if (house) {
       const gear = await resolveList(house.auctions, DYNAMIC);
-      for (const a of gear) if (a.item?.id) gearIds.add(String(a.item.id));
+      for (const a of gear) { if (a.item?.id) gearIds.add(String(a.item.id)); gearAuctionIds.add(a.id); }
       raw = raw.concat(gear);
       let commodities = await resolveList(house.commodities, DYNAMIC);
       if (!commodities.length) {
@@ -184,8 +189,22 @@ async function main() {
     const history = updateHistory(prevHistory, items, now);
     const avg7 = summarizeHistory(history, now);
 
+    // Sales: compare with the previous scan of this house.
+    const snap = { t: now.toISOString(), a: snapshotOf(raw, gearAuctionIds) };
+    const snapFile = path.join(SNAP_DIR, `snap-${h.id}.json.gz`);
+    let prevSnap = null;
+    try { prevSnap = JSON.parse(zlib.gunzipSync(await fs.readFile(snapFile))); } catch {}
+    const gapHours = prevSnap ? (now - new Date(prevSnap.t)) / 3600000 : 0;
+    const sold = raw.length ? detectSales(prevSnap?.a, snap.a, gapHours) : {};
+    if (raw.length) updateSalesHistory(history, sold, gapHours, now);
+    const sales = summarizeSales(history, now);
+    if (raw.length) {
+      await fs.mkdir(SNAP_DIR, { recursive: true });
+      await fs.writeFile(snapFile, zlib.gzipSync(JSON.stringify(snap)));
+    }
+
     await fs.writeFile(path.join(OUT_DIR, `prices-${h.id}.json`),
-      JSON.stringify({ houseId: h.id, updated: now.toISOString(), items, avg7 }));
+      JSON.stringify({ houseId: h.id, updated: now.toISOString(), items, avg7, sales }));
     await fs.writeFile(path.join(OUT_DIR, `history-${h.id}.json`), JSON.stringify(history));
 
     for (const [id, s] of Object.entries(items)) seenCounts.set(id, (seenCounts.get(id) || 0) + s[3]);
@@ -193,7 +212,9 @@ async function main() {
       id: h.id, name: h.name, faction: factionFromName(h.name), group,
       listings: raw.length, items: Object.keys(items).length
     });
-    console.log(`house ${h.id} (${h.name}, group ${group}): ${raw.length} listings, ${Object.keys(items).length} items`);
+    console.log(`house ${h.id} (${h.name}, group ${group}): ${raw.length} listings, ${Object.keys(items).length} items, ` +
+      (prevSnap ? `${gapHours.toFixed(1)}h since last scan, ${Object.keys(sold).length} items sold` + (gapHours > 12 ? " (gap too long, sales skipped)" : "") : "no previous scan yet") +
+      `, ${sales.hours}h of sales data`);
   }
 
   // 3. Look up item details (name, quality, item level, type) for items we haven't seen before.

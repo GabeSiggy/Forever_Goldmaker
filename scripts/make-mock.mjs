@@ -57,15 +57,22 @@ for (const [i, hid] of houses.entries()) {
   if ([112, 115, 118].includes(hid)) { await w(`data_wow_ruleset_1_auctions_${hid}`, { id: hid, name: nameFor(i) }); continue; }
   const houseMult = 0.85 + (i % 5) * 0.08;
   const commodities = [], gear = [];
-  for (const [id, p] of Object.entries(base)) {
-    if (rand() < 0.08) continue; // not listed this hour
-    const n = 2 + Math.floor(rand() * 12);
-    for (let k = 0; k < n; k++) {
-      let unit = Math.round(p * houseMult * (0.9 + rand() * 0.5));
-      if (crash && k === 0 && Number(id) >= 20000 && Number(id) % 3 === 0) unit = Math.round(unit * 0.45);
-      commodities.push({ id: aid++, item: { id: Number(id) }, quantity: 1 + Math.floor(rand() * 20), unit_price: unit, time_left: "LONG" });
+  // Stable listing ids so scans can be compared: listing k of item idx keeps its id every hour.
+  // Even-numbered items sell their cheapest listing each hour (real sales); every 5th item also has
+  // its most expensive listing pulled (a cancel, which must NOT count as a sale).
+  const t = Number(dayOffset);
+  Object.entries(base).forEach(([id, p], idx) => {
+    if (Number(id) >= 20000 && idx % 13 === 0) return; // a few never listed
+    const n = 4 + idx % 10;
+    const soldSoFar = idx % 2 === 0 ? Math.min(t, n - 2) : 0; // always leave 2 listed
+    for (let k = soldSoFar; k < n; k++) {
+      if (idx % 5 === 0 && t >= 1 && k === n - 1) continue;
+      const unit = Math.round(p * houseMult * (0.9 + 0.06 * k));
+      commodities.push({ id: hid * 1e7 + idx * 100 + k, item: { id: Number(id) }, quantity: 1 + (idx * 7 + k) % 20, unit_price: unit, time_left: "VERY_LONG" });
     }
-  }
+    if (crash && Number(id) >= 20000 && Number(id) % 3 === 0)
+      commodities.push({ id: hid * 1e7 + idx * 100 + 99, item: { id: Number(id) }, quantity: 3, unit_price: Math.round(p * houseMult * 0.45), time_left: "VERY_LONG" });
+  });
   for (const [gid, , , , gp] of GEAR) {
     if (rand() < 0.2) continue;
     for (let k = 0; k < 1 + Math.floor(rand() * 3); k++)
@@ -83,7 +90,7 @@ for (const [i, hid] of houses.entries()) {
 for (let i = 0; i < 20; i += 2) await w(`data_wow_item_${20000 + i}`, { id: 20000 + i, name: `Mock Trade Good ${i}` });
 const QN = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC"];
 // Profession API: a few green Leatherworking crafts (ids 40001+) for craft-to-disenchant tests.
-const LW = [[9001, 40001, "Mock Leather Gloves", 22, [[2318, 4], [2320, 2]]], [9002, 40002, "Mock Leather Boots", 33, [[2319, 6], [2321, 1]]],
+const LW = [[9001, 40001, "Mock Leather Gloves", 22, [[2318, 2], [2320, 1]]], [9002, 40002, "Mock Leather Boots", 33, [[2319, 6], [2321, 1]]],
   [9003, 40003, "Mock Leather Helm", 47, [[4304, 8], [8343, 1]]], [9004, 40004, "Mock Leather Vest", 18, [[2318, 30]]]];
 await w("data_wow_profession_index", { professions: [{ id: 165, name: "Leatherworking" }, { id: 393, name: "Skinning" }] });
 await w("data_wow_profession_165", { id: 165, name: "Leatherworking", skill_tiers: [{ id: 2945, name: "Leatherworking" }] });

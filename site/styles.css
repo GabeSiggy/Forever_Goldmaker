@@ -198,3 +198,7 @@ td.num .meta { font-family: var(--font-text); font-size: var(--t-label); }
 /* the enchanter-alt switch sits under the professions list */
 .prof.toggle { grid-template-columns: 20px minmax(0, 1fr); border-bottom: 0; margin-top: var(--s-2); color: var(--c-text); font-size: var(--t-small); font-weight: 500; }
 .tab .subhead + p.muted.small { margin: 0 0 var(--s-4); }
+
+/* slow sellers fold away under the main craft list */
+details.slow { margin-top: var(--s-5); }
+details.slow summary { cursor: pointer; color: var(--p-action); font-weight: 500; min-height: 44px; display: flex; align-items: center; }

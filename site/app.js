@@ -153,11 +153,12 @@
     lastResult = res;
     $("plan").innerHTML = res.plan.map(x => `<li>${esc(x)}</li>`).join("");
     renderCraft(res.crafts, s);
+    salesState = { known: res.salesKnown, hours: res.salesHours };
     renderGather(res.gather, s);
     renderFarms(res.farms, faction);
     renderFlips(res.flips);
     renderDisenchant(res.disenchant, res.crafts, s);
-    $("nCraft").textContent = res.crafts.length;
+    $("nCraft").textContent = res.crafts.filter(c => !c.slowSeller).length;
     $("nGather").textContent = res.gather.unlocked.length;
     $("nFarms").textContent = res.farms.list.length + res.farms.arbitrage.length;
     $("nFlips").textContent = res.flips.length;
@@ -177,24 +178,31 @@
   const warnTags = ws => ws.map(w => `<span class="tag warn">${esc(w)}</span>`).join("");
   const table = (head, rows) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 
+  const salesNote = n => n == null ? "" : n === 0 ? "no sales seen" : `sells ~${n < 10 ? n : Math.round(n)}/day`;
+  let salesState = { known: false, hours: 0 };
+
   function renderCraft(list, s) {
     const el = $("tab-craft");
-    const crafting = Object.keys(s.professions).filter(k => D.recipes.some(r => r.prof === k));
+    const crafting = Object.keys(s.professions).filter(k => D.professions[k] && D.professions[k].kind === "crafting" || k === "mining");
     if (!crafting.length) { el.innerHTML = `<p class="empty">Tick a crafting profession (or Mining for smelting) to see what's profitable to make.</p>`; return; }
     if (!list.length) { el.innerHTML = `<p class="empty">Nothing in your recipe list is profitable on this auction house right now (10%+ margin after the AH cut).</p>`; return; }
-    el.innerHTML = table(
-      `<th>Make</th><th class="num">Mats cost</th><th class="num">Sells for</th><th class="num">Profit each</th><th class="num">Suggested batch</th><th class="num">Batch profit</th>`,
-      list.map(c => `<tr>
+    const main = list.filter(c => !c.slowSeller), slow = list.filter(c => c.slowSeller);
+    const head = `<th>Make</th><th class="num">Mats cost</th><th class="num">Sells for</th><th class="num">Profit each</th><th class="num">Suggested batch</th><th class="num">Batch profit</th>`;
+    const row = c => `<tr>
         <td><span class="name">${esc(c.name)}${c.makesQty > 1 ? ` ×${c.makesQty}` : ""}</span>
-          <span class="meta">${esc(D.professions[c.prof].name)} ${c.skill} · ${c.reagents.map(r => `${r.qty}× ${esc(r.name)}${r.source === "vendor" ? " (vendor)" : ""}`).join(", ")}</span>
+          <span class="meta">${esc(D.professions[c.prof].name)}${c.skill != null ? ` ${c.skill}` : ""} · ${c.reagents.map(r => `${r.qty}× ${esc(r.name)}${r.source === "vendor" ? " (vendor)" : ""}`).join(", ")}</span>
           ${c.outlet === "disenchant" ? `<span class="tag own">Disenchant it (beats selling${c.sellRevenue != null ? ` at ${fmt(c.sellRevenue)}` : ""})</span>` : ""}${c.deHint ? `<span class="tag">${esc(c.deHint)}</span>` : ""}${c.gatherable.length ? `<span class="tag own">You can gather: ${esc(c.gatherable.join(", "))}</span>` : ""}${warnTags(c.warnings)}</td>
         <td class="num">${fmt(c.cost)}</td>
-        <td class="num">${fmt(c.revenue)}<span class="meta">${c.listed.toLocaleString()} listed</span></td>
+        <td class="num">${fmt(c.revenue)}<span class="meta">${c.outlet === "disenchant" ? "as mats" : c.sellsPerDay != null ? salesNote(c.sellsPerDay) : `${c.listed.toLocaleString()} listed`}</span></td>
         <td class="num good">${fmt(c.profit)}<span class="meta">${Math.round(c.margin * 100)}%</span></td>
-        <td class="num">${c.batch ? c.batch : `<span class="bad">need ${fmt(c.needGold)}</span>`}</td>
+        <td class="num">${c.batch ? c.batch : c.needGold ? `<span class="bad">need ${fmt(c.needGold)}</span>` : "—"}</td>
         <td class="num good">${c.batch ? fmt(c.batchProfit) : "—"}</td>
-      </tr>`).join("")
-    ) + `<p class="muted small">Profit is after the 5% AH cut, buying mats at market price. If you gather a mat yourself, that's still its real cost: you could have sold it raw. Batch size is capped by your gold and by how much of the item the market already holds.</p>`;
+      </tr>`;
+    el.innerHTML = (main.length ? table(head, main.map(row).join("")) : `<p class="empty">Nothing profitable here sells at least once a day right now.</p>`)
+      + (slow.length ? `<details class="slow"><summary>${slow.length} more that rarely sell (under 1 a day)</summary>${table(head, slow.map(row).join(""))}</details>` : "")
+      + `<p class="muted small">Profit is after the 5% AH cut, buying mats at market price. "Sells for" uses what the item actually sold for between scans when we've seen it sell, otherwise its cheapest listings. ${salesState.known
+          ? `Suggested batch is about two days of sales (from ${salesState.hours} hours of scans in the last week), capped by your gold.`
+          : `Sales data is still collecting (${salesState.hours} of 12 hours needed), so batches are capped by how much is listed for now.`} If you gather a mat yourself, that's still its real cost: you could have sold it raw.</p>`;
   }
 
   function renderGather(g, s) {
@@ -205,7 +213,7 @@
       <td><span class="name">${esc(x.name)}</span><span class="meta">${esc(D.professions[x.prof].name)} ${x.skill}${x.unlocked ? "" : ` · need ${x.skillGap} more skill`}</span>
         <span class="meta">${x.parts.map(p => `${p.avg}× ${esc(p.name)} @ ${p.unit == null ? "no data" : fmt(p.unit)}`).join(" · ")}</span>${warnTags(x.warnings)}</td>
       <td>${esc(x.zones.join(", "))}${x.note ? `<span class="meta">${esc(x.note)}</span>` : ""}</td>
-      <td class="num ${x.valuePerGather ? "good" : "muted"}">${x.valuePerGather ? fmt(x.valuePerGather) : "no data"}</td>
+      <td class="num ${x.valuePerGather ? "good" : "muted"}">${x.valuePerGather ? fmt(x.valuePerGather) : "no data"}${x.sellsPerDay != null ? `<span class="meta">${salesNote(x.sellsPerDay)}</span>` : ""}</td>
       <td>${links(x.links)}</td></tr>`;
     const head = `<th>Farm</th><th>Best zones</th><th class="num">Value per gather</th><th>Maps &amp; routes</th>`;
     el.innerHTML = (g.unlocked.length ? table(head, g.unlocked.map(row).join("")) : `<p class="empty">No sources unlocked yet at your skill.</p>`)
@@ -297,13 +305,16 @@
 
   function renderFlips(list) {
     const el = $("tab-flips");
-    if (!list.length) { el.innerHTML = `<p class="empty">No flips right now. Flips need at least 3 days of price history, and an item listed at 30%+ below its 7-day average that you can afford.</p>`; return; }
-    el.innerHTML = table(`<th>Item</th><th class="num">Cheapest now</th><th class="num">7-day avg</th><th class="num">Profit per unit</th><th class="num">Buy up to</th>`,
-      list.map(f => `<tr><td><span class="name">${esc(f.name)}</span><span class="meta">${f.listed.toLocaleString()} listed · ${f.days} days of history</span>
+    if (!salesState.known) { el.innerHTML = `<p class="empty">Flips need real sales, not just listings. Sales data is still collecting: ${salesState.hours} of 12 hours of back-to-back scans so far.</p>`; return; }
+    if (!list.length) { el.innerHTML = `<p class="empty">No flips right now. A flip needs an item listed 30%+ below what it has actually been selling for, that sells at least once a day, and that you can afford.</p>`; return; }
+    el.innerHTML = table(`<th>Item</th><th class="num">Cheapest now</th><th class="num">Has sold for</th><th class="num">Sold per day</th><th class="num">Profit each</th><th class="num">Buy up to</th>`,
+      list.map(f => `<tr><td><span class="name">${esc(f.name)}</span><span class="meta">${f.listed.toLocaleString()} listed · ${f.soldUnits.toLocaleString()} seen selling this week</span>
           <span class="links"><a href="https://www.wowhead.com/forever/item=${f.itemId}" target="_blank" rel="noopener">Wowhead</a></span></td>
-        <td class="num">${fmt(f.buyAt)}<span class="meta">${Math.round(f.discount * 100)}% under avg</span></td>
-        <td class="num">${fmt(f.avg7)}</td><td class="num good">${fmt(f.unitProfit)}</td><td class="num">${fmt(f.maxBuy)}</td></tr>`).join(""))
-      + `<p class="muted small">Risky by nature: prices are an hour old and someone may beat you to it. Only buy listings priced at or below "Buy up to", and check the item still sells at the average before buying many.</p>`;
+        <td class="num">${fmt(f.buyAt)}<span class="meta">${Math.round(f.discount * 100)}% under</span></td>
+        <td class="num">${fmt(f.soldAt)}</td>
+        <td class="num">${f.perDay < 10 ? f.perDay : Math.round(f.perDay)}<span class="meta">buy ~${f.canSell} max</span></td>
+        <td class="num good">${fmt(f.unitProfit)}</td><td class="num">${fmt(f.maxBuy)}</td></tr>`).join(""))
+      + `<p class="muted small">"Has sold for" is the average price of listings we saw sell between scans in the last week, not what's posted. Buy only listings at or below "Buy up to", and no more than about two days of sales. Prices are up to an hour old, so someone may beat you to it.</p>`;
   }
 
   // ---------- auction house finder ----------

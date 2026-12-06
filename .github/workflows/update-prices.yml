@@ -12,10 +12,6 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,6 +20,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # Previous scan's listings, used to work out what sold since then (not published on the site).
+      - uses: actions/cache@v4
+        with:
+          path: .cache/snapshots
+          key: ah-snapshots-${{ github.run_id }}
+          restore-keys: ah-snapshots-
       - name: Fetch Forever auction houses
         env:
           BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
@@ -38,9 +40,36 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # GitHub delays or skips scheduled runs (we saw 3-9 hour gaps), which breaks sales detection.
+  # So each run queues the next one about an hour later. Only the newest run continues the chain,
+  # so a scheduled run and a chained run never both keep going. The hourly schedule above restarts
+  # the chain if it ever stops.
+  next:
+    needs: deploy
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Wait, then queue the next scan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          sleep 2880
+          latest=$(gh run list -R "$REPO" --workflow update-prices.yml -L 1 --json databaseId -q '.[0].databaseId')
+          if [ "$latest" = "${{ github.run_id }}" ]; then
+            gh workflow run update-prices.yml -R "$REPO" --ref main
+          else
+            echo "A newer run ($latest) exists; it continues the chain."
+          fi

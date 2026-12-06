@@ -13,7 +13,10 @@
   const AH_CUT = 0.05;          // Auction house cut on sales (vanilla rules)
   const MIN_MARGIN = 0.10;      // ignore crafts under 10% margin
   const FLIP_DISCOUNT = 0.70;   // flip when cheapest listing <= 70% of 7-day average
-  const FLIP_MIN_DAYS = 3;      // need this many days of history before trusting the average
+  const FLIP_MIN_DAYS = 3;      // (legacy) days of posted-price history
+  const SALES_MIN_HOURS = 12;   // hours of scan-to-scan comparisons before sales numbers are trusted
+  const FLIP_MIN_SOLD = 5;      // a flip needs at least this many units seen selling in the last 7 days
+  const FLIP_MIN_PER_DAY = 1;   // ...and to sell at least this many a day
 
   function makeMarket(data, prices, names, itemInfo, extraNoDE) {
     const items = prices.items || {};
@@ -30,8 +33,21 @@
     }
 
     // Realistic sale price for one unit before the AH cut: the market price, damped if it just spiked.
+    // Sales seen between scans (last 7 days). null = not enough data yet; perDay 0 = nothing sold.
+    const salesData = prices.sales || { hours: 0, items: {} };
+    const salesKnown = salesData.hours >= SALES_MIN_HOURS;
+    function salesOf(id) {
+      if (!salesKnown) return null;
+      const s = salesData.items[id];
+      return s ? { perDay: s[0], price: s[1], units: s[2] } : { perDay: 0, price: null, units: 0 };
+    }
+
+    // Realistic sale price for one unit before the AH cut. Prefer what it actually sold for;
+    // fall back to the cheapest-15% posted price, damped if it just spiked.
     function sellPrice(id) {
       const p = items[id];
+      const s = salesOf(id);
+      if (s && s.units >= 3) return p ? Math.min(p[1], s.price) : s.price;
       if (!p) return null;
       let price = p[1];
       const h = avg7[id];
@@ -98,7 +114,7 @@
       return { value, skill: b.skill, ilvl: inf.ilvl, quality: inf.q, parts };
     }
 
-    return { buyCost, sellPrice, depth, nameOf, unitValue, infoOf, deValue, items, avg7 };
+    return { buyCost, sellPrice, depth, nameOf, unitValue, infoOf, deValue, salesOf, salesKnown, salesHours: salesData.hours, items, avg7 };
   }
 
   function factionOk(required, mine) { return !required || !mine || required === mine; }
@@ -151,7 +167,12 @@
 
       // How many to make: limited by gold on hand and by how much the market can absorb.
       const listed = m.depth(productId);
-      const marketCap = Math.max(5, Math.min(40, Math.ceil(listed * 0.25)));
+      const sales = m.salesOf(productId);
+      // How many the market will take: about two days of sales once we've seen sales;
+      // until then a quarter of what's listed. Disenchanted crafts become mats, which sell freely.
+      const marketCap = outlet === "disenchant" || !sales
+        ? Math.max(5, Math.min(40, Math.ceil(listed * 0.25)))
+        : Math.min(40, Math.floor(sales.perDay * 2));
       const affordable = cost > 0 ? Math.floor(input.budget / cost) : marketCap;
       const batch = Math.min(marketCap, affordable);
       const gatherable = r.reagents
@@ -162,8 +183,9 @@
         type: "craft", prof: r.prof, skill: r.skill,
         itemId: productId, name: m.nameOf(productId), makesQty,
         cost, revenue, profit, margin, listed, batch, marketCap,
+        sellsPerDay: sales ? sales.perDay : null, slowSeller: !!sales && outlet !== "disenchant" && sales.perDay < 1,
         batchProfit: profit * batch,
-        needGold: batch === 0 ? cost : 0,
+        needGold: batch === 0 && affordable === 0 ? cost : 0,
         reagents, gatherable, outlet, de, sellRevenue, deRevenue,
         deHint: de && !canDE && deRevenue > (sellRevenue || 0) && deRevenue > cost
           ? `Worth ${fmt(deRevenue)} disenchanted (needs an enchanter)` : null,
@@ -187,7 +209,7 @@
         type: "gather", prof: s.prof, skill: s.skill, name: s.name,
         unlocked: lvl >= s.skill, skillGap: Math.max(0, s.skill - lvl),
         valuePerGather, parts, zones: s.zones, note: s.note,
-        primaryId: primary, listed: m.depth(primary),
+        primaryId: primary, listed: m.depth(primary), sellsPerDay: m.salesOf(primary) ? m.salesOf(primary).perDay : null,
         links: routeLinks(s.name, s.zones, primary, s.prof),
         warnings: s.verify ? ["Not yet verified for Forever"] : []
       });
@@ -261,23 +283,25 @@
     return out.slice(0, limit);
   }
 
+  // Flips: listed well below what the item has actually been selling for, and it sells often.
   function flipSuggestions(data, input, m, limit = 25) {
     const out = [];
+    if (!m.salesKnown) return out;
     for (const [id, p] of Object.entries(m.items)) {
-      const h = m.avg7[id];
-      if (!h || h[1] < FLIP_MIN_DAYS) continue;
-      const [min, , qty, listings] = p;
-      const avg = h[0];
-      if (min > avg * FLIP_DISCOUNT || min > input.budget || listings < 1) continue;
-      const unitProfit = avg * (1 - AH_CUT) - min;
+      const s = m.salesOf(id);
+      if (!s || s.units < FLIP_MIN_SOLD || s.perDay < FLIP_MIN_PER_DAY) continue;
+      const [min, , qty] = p;
+      const ref = s.price;
+      if (min > ref * FLIP_DISCOUNT || min > input.budget) continue;
+      const unitProfit = ref * (1 - AH_CUT) - min;
       if (unitProfit <= 0) continue;
       out.push({
-        type: "flip", itemId: Number(id), name: m.nameOf(id), buyAt: min, avg7: avg,
-        unitProfit, discount: 1 - min / avg, listed: qty, days: h[1],
-        maxBuy: Math.round(avg * FLIP_DISCOUNT)
+        type: "flip", itemId: Number(id), name: m.nameOf(id), buyAt: min, soldAt: ref,
+        perDay: s.perDay, soldUnits: s.units, unitProfit, discount: 1 - min / ref, listed: qty,
+        maxBuy: Math.round(ref * FLIP_DISCOUNT), canSell: Math.max(1, Math.min(qty, Math.floor(s.perDay * 2)))
       });
     }
-    out.sort((a, b) => b.unitProfit * Math.min(5, b.listed) - a.unitProfit * Math.min(5, a.listed));
+    out.sort((a, b) => b.unitProfit * Math.min(b.canSell, 10) - a.unitProfit * Math.min(a.canSell, 10));
     return out.slice(0, limit);
   }
 
@@ -303,7 +327,8 @@
     const farms = farmSuggestions(data, input, m);
     const flips = flipSuggestions(data, input, m);
     const disenchant = disenchantSuggestions(data, input, m);
-    return { crafts, gather, farms, flips, disenchant, plan: buildPlan(input, crafts, gather, farms, flips, disenchant) };
+    return { crafts, gather, farms, flips, disenchant, salesKnown: m.salesKnown, salesHours: m.salesHours,
+             plan: buildPlan(input, crafts, gather, farms, flips, disenchant) };
   }
 
   function buildPlan(input, crafts, gather, farms, flips, disenchant = []) {
@@ -314,8 +339,9 @@
     if (affordable[0]) {
       const c = affordable[0];
       steps.push(`Craft ${c.batch}× ${c.name} for about ${fmt(c.batchProfit)} profit (${fmt(c.profit)} each, ${Math.round(c.margin * 100)}% margin).`);
-    } else if (crafts[0]) {
-      steps.push(`Your best craft is ${crafts[0].name} (${fmt(crafts[0].profit)} each), but you need ${fmt(crafts[0].cost)} for mats. Farm first.`);
+    } else if (crafts.find(c => c.needGold)) {
+      const c = crafts.find(c => c.needGold);
+      steps.push(`Your best craft is ${c.name} (${fmt(c.profit)} each), but you need ${fmt(c.cost)} for mats. Farm first.`);
     }
     const unit = { herbalism: "herb node", mining: "vein", skinning: "skin", fishing: "catch" };
     if (topGather && topGather.valuePerGather > 0) {
@@ -332,7 +358,7 @@
     }
     const de = disenchant.find(d => d.canDE && d.affordable);
     if (de) steps.push(`Disenchant: buy ${de.name} at ${fmt(de.buyAt)} and disenchant it for about ${fmt(de.deValue)} in mats (${fmt(de.profit)} profit each).`);
-    if (flips[0]) steps.push(`Flip check: ${flips[0].name} is listed at ${fmt(flips[0].buyAt)} vs a 7-day average of ${fmt(flips[0].avg7)}.`);
+    if (flips[0]) steps.push(`Flip: ${flips[0].name} is listed at ${fmt(flips[0].buyAt)} but has been selling for ${fmt(flips[0].soldAt)} (about ${flips[0].perDay < 10 ? flips[0].perDay : Math.round(flips[0].perDay)} a day).`);
     if (gather.nextUp[0]) steps.push(`Level ${gather.nextUp[0].prof[0].toUpperCase() + gather.nextUp[0].prof.slice(1)} ${gather.nextUp[0].skillGap} more points to unlock ${gather.nextUp[0].name} (${fmt(gather.nextUp[0].valuePerGather)} per gather).`);
     if (!steps.length) steps.push("No prices yet for your professions on this auction house. Try again after the next hourly update.");
     return steps;

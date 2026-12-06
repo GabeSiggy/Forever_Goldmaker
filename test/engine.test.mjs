@@ -17,7 +17,7 @@ const res = E.recommend(D, { professions: { herbalism: 290, alchemy: 300 }, char
 console.log("PLAN:\n - " + res.plan.join("\n - "));
 console.log("crafts:", res.crafts.length, res.crafts.slice(0, 4).map(c => `${c.name} ${E.fmt(c.profit)} x${c.batch}`));
 console.log("gather:", res.gather.unlocked.slice(0, 4).map(g => `${g.name} ${E.fmt(g.valuePerGather)}`));
-console.log("flips:", res.flips.length, res.flips.slice(0, 3).map(f => `${f.name} ${E.fmt(f.buyAt)} vs ${E.fmt(f.avg7)}`));
+console.log("flips:", res.flips.length, res.flips.slice(0, 3).map(f => `${f.name} ${E.fmt(f.buyAt)} sold ${E.fmt(f.soldAt)} ${f.perDay}/day`));
 // sanity checks
 for (const c of res.crafts) { assert(c.profit > 0); assert(c.batch * c.cost <= 500 * 10000 + 1); }
 const poor = E.recommend(D, { professions: { mining: 120, blacksmithing: 100 }, charLevel: 25, budget: 0, prices, names });
@@ -75,5 +75,14 @@ console.log("LW craft->DE:", lwDE.map(c => `${c.name} cost ${E.fmt(c.cost)} -> $
 assert(lw.crafts.some(c => c.fromApi && c.de));
 const noAlt = E.recommend(D, { professions: { leatherworking: 300 }, charLevel: 60, budget: 1e7, prices, names, itemInfo, apiRecipes });
 assert(!noAlt.crafts.some(c => c.outlet === "disenchant"));
+// Sales-based: flips must be backed by real sales; items with no sales are flagged slow sellers
+assert(res.flips.every(f => f.perDay >= 1 && f.soldUnits >= 5 && f.buyAt <= f.soldAt * 0.7));
+const noSales = { ...prices, sales: { hours: 24, items: {} } };
+const ns = E.recommend(D, { professions: { herbalism: 290, alchemy: 300 }, charLevel: 60, budget: 5e6, prices: noSales, names, itemInfo });
+assert(ns.flips.length === 0, "no sales -> no flips");
+assert(ns.crafts.every(c => c.outlet === "disenchant" || c.slowSeller), "no sales -> every sold craft is a slow seller");
+const early = E.recommend(D, { professions: {}, charLevel: 60, budget: 5e6, prices: { ...prices, sales: { hours: 3, items: {} } }, names, itemInfo });
+assert(early.flips.length === 0 && early.salesKnown === false);
+console.log("sales-based ranking OK");
 console.log("fmt:", E.fmt(1234567), E.fmt(950), E.fmt(-20050));
 console.log("ALL OK");

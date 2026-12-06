@@ -1,23 +1,23 @@
 {
  "region": "us",
  "rulesetId": 1,
- "updated": "2026-11-13T18:00:00.000Z",
+ "updated": "2026-12-06T14:00:00.000Z",
  "houses": [
   {
    "id": 110,
    "name": "Alliance Auction House",
    "faction": "Alliance",
    "group": 1,
-   "listings": 1805,
-   "items": 252
+   "listings": 1338,
+   "items": 265
   },
   {
    "id": 111,
    "name": "Horde Auction House",
    "faction": "Horde",
    "group": 1,
-   "listings": 1745,
-   "items": 253
+   "listings": 1337,
+   "items": 265
   },
   {
    "id": 112,
@@ -32,16 +32,16 @@
    "name": "Alliance Auction House",
    "faction": "Alliance",
    "group": 2,
-   "listings": 1643,
-   "items": 247
+   "listings": 1345,
+   "items": 268
   },
   {
    "id": 114,
    "name": "Horde Auction House",
    "faction": "Horde",
    "group": 2,
-   "listings": 1790,
-   "items": 256
+   "listings": 1338,
+   "items": 266
   },
   {
    "id": 115,
@@ -56,16 +56,16 @@
    "name": "Alliance Auction House",
    "faction": "Alliance",
    "group": 3,
-   "listings": 1740,
-   "items": 257
+   "listings": 1342,
+   "items": 267
   },
   {
    "id": 117,
    "name": "Horde Auction House",
    "faction": "Horde",
    "group": 3,
-   "listings": 1705,
-   "items": 250
+   "listings": 1351,
+   "items": 270
   },
   {
    "id": 118,
@@ -80,48 +80,48 @@
    "name": "Alliance Auction House",
    "faction": "Alliance",
    "group": 4,
-   "listings": 1700,
-   "items": 236
+   "listings": 1344,
+   "items": 269
   },
   {
    "id": 120,
    "name": "Horde Auction House",
    "faction": "Horde",
    "group": 4,
-   "listings": 1681,
-   "items": 243
+   "listings": 1338,
+   "items": 266
   },
   {
    "id": 121,
    "name": "Blackwater Auction House",
    "faction": "Blackwater",
    "group": 4,
-   "listings": 1705,
-   "items": 254
+   "listings": 1344,
+   "items": 267
   },
   {
    "id": 123,
    "name": "Alliance Auction House",
    "faction": "Alliance",
    "group": 5,
-   "listings": 1786,
-   "items": 251
+   "listings": 1353,
+   "items": 271
   },
   {
    "id": 124,
    "name": "Horde Auction House",
    "faction": "Horde",
    "group": 5,
-   "listings": 1761,
-   "items": 249
+   "listings": 1340,
+   "items": 266
   },
   {
    "id": 125,
    "name": "Blackwater Auction House",
    "faction": "Blackwater",
    "group": 5,
-   "listings": 1668,
-   "items": 241
+   "listings": 1348,
+   "items": 270
   }
  ]
 }
