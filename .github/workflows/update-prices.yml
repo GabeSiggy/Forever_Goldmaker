@@ -2,7 +2,7 @@ name: Update AH prices and deploy site
 
 on:
   schedule:
-    - cron: "17 * * * *"   # hourly (GitHub may delay scheduled runs a few minutes)
+    - cron: "17 */3 * * *"   # every 3 hours (GitHub may delay it); use the site's Refresh button for fresher prices
   push:
     branches: [main]
   workflow_dispatch:
@@ -15,6 +15,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # One scan at a time: a Refresh click during a scheduled scan waits for it instead of racing it.
+    concurrency:
+      group: scan
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -49,27 +53,3 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
-
-  # GitHub delays or skips scheduled runs (we saw 3-9 hour gaps), which breaks sales detection.
-  # So each run queues the next one about an hour later. Only the newest run continues the chain,
-  # so a scheduled run and a chained run never both keep going. The hourly schedule above restarts
-  # the chain if it ever stops.
-  next:
-    needs: deploy
-    if: always()
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Wait, then queue the next scan
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          sleep 2880
-          latest=$(gh run list -R "$REPO" --workflow update-prices.yml -L 1 --json databaseId -q '.[0].databaseId')
-          if [ "$latest" = "${{ github.run_id }}" ]; then
-            gh workflow run update-prices.yml -R "$REPO" --ref main
-          else
-            echo "A newer run ($latest) exists; it continues the chain."
-          fi
